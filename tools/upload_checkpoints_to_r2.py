@@ -26,6 +26,7 @@ UPLOAD_NAMES = (
     "calibration.json",
     "ood.json",
     "ood_stats.pt",
+    "ood_stats.npz",
     "eval_report.json",
     "eval_report.md",
     "label_map.json",

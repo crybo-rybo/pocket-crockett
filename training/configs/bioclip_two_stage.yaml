@@ -3,11 +3,15 @@ model:
   bioclip_name: hf-hub:imageomics/bioclip
   pretrained: true
   drop_rate: 0.1
+  normalize_features: true
 
 data:
   image_size: 224
   batch_size: 32
   num_workers: 4
+  normalization: openai_clip
+  random_resized_crop_scale: [0.8, 1.0]
+  pretrain_val_fraction: 0.01
   weighted_sampler: true
 
 training:
@@ -16,14 +20,20 @@ training:
     learning_rate: 0.0001
     weight_decay: 0.01
     freeze_backbone_epochs: 0
-    weighted_loss: true
+    weighted_loss: false
+    amp: true
+    max_grad_norm: 1.0
   finetune:
     epochs: 15
     learning_rate: 0.00005
     weight_decay: 0.01
     freeze_backbone_epochs: 2
-    weighted_loss: true
+    weighted_loss: false
+    amp: true
+    max_grad_norm: 1.0
 
-# Stage A (pretrain): ./runpod/train.sh bioclip-pretrain
-# Requires INCLUDE_PRETRAINING=1 bootstrap and open-clip-torch installed.
-# Stage B (finetune): CHECKPOINT=/workspace/runs/<pretrain-run>/checkpoint-best.pt ./runpod/train.sh bioclip-finetune
+# Direct BioCLIP fine-tune (recommended first):
+#   RUN_NAME=bioclip-direct-v1 ./runpod/train.sh bioclip-finetune
+# Two-stage path (requires INCLUDE_PRETRAINING=1 bootstrap):
+#   RUN_NAME=bioclip-pretrain-v1 ./runpod/train.sh bioclip-pretrain
+#   CHECKPOINT=/workspace/runs/bioclip-pretrain-v1/checkpoint-best.pt RUN_NAME=bioclip-v1 ./runpod/train.sh bioclip-finetune

@@ -70,15 +70,35 @@ def load_split_records(
     return records
 
 
-def build_transforms(image_size: int, augment: bool) -> transforms.Compose:
+NORMALIZATION_STATS: dict[str, tuple[tuple[float, float, float], tuple[float, float, float]]] = {
+    "imagenet": ((0.485, 0.456, 0.406), (0.229, 0.224, 0.225)),
+    "openai_clip": ((0.48145466, 0.4578275, 0.40821073), (0.26862954, 0.26130258, 0.27577711)),
+}
+
+
+def normalization_stats(name: str = "imagenet") -> tuple[tuple[float, float, float], tuple[float, float, float]]:
+    key = (name or "imagenet").strip().lower()
+    if key not in NORMALIZATION_STATS:
+        raise ValueError(f"Unsupported normalization preset: {name!r} (expected one of {sorted(NORMALIZATION_STATS)})")
+    return NORMALIZATION_STATS[key]
+
+
+def build_transforms(
+    image_size: int,
+    augment: bool,
+    *,
+    normalization: str = "imagenet",
+    random_resized_crop_scale: tuple[float, float] = (0.8, 1.0),
+) -> transforms.Compose:
+    mean, std = normalization_stats(normalization)
     if augment:
         return transforms.Compose(
             [
-                transforms.RandomResizedCrop(image_size, scale=(0.8, 1.0)),
+                transforms.RandomResizedCrop(image_size, scale=random_resized_crop_scale),
                 transforms.RandomHorizontalFlip(p=0.5),
                 transforms.ColorJitter(brightness=0.1, contrast=0.1, saturation=0.1, hue=0.02),
                 transforms.ToTensor(),
-                transforms.Normalize(mean=(0.485, 0.456, 0.406), std=(0.229, 0.224, 0.225)),
+                transforms.Normalize(mean=mean, std=std),
             ]
         )
     return transforms.Compose(
@@ -86,7 +106,7 @@ def build_transforms(image_size: int, augment: bool) -> transforms.Compose:
             transforms.Resize(int(image_size * 1.14)),
             transforms.CenterCrop(image_size),
             transforms.ToTensor(),
-            transforms.Normalize(mean=(0.485, 0.456, 0.406), std=(0.229, 0.224, 0.225)),
+            transforms.Normalize(mean=mean, std=std),
         ]
     )
 
@@ -193,8 +213,15 @@ def build_dataloader(
     shuffle: bool,
     weighted_sampler: bool,
     drop_last: bool = False,
+    normalization: str = "imagenet",
+    random_resized_crop_scale: tuple[float, float] = (0.8, 1.0),
 ) -> DataLoader:
-    transform = build_transforms(image_size, augment=augment)
+    transform = build_transforms(
+        image_size,
+        augment=augment,
+        normalization=normalization,
+        random_resized_crop_scale=random_resized_crop_scale,
+    )
     dataset = FolderDataset(records, data_root, transform)
     sampler = None
     if weighted_sampler and shuffle:

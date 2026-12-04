@@ -9,13 +9,14 @@ training/
   train.py              Fine-tune (or BioCLIP pretrain stage)
   evaluate.py           Val/test metrics + top-N report
   calibrate.py          Temperature scaling on calibration split
-  export_onnx.py        Optional ONNX export for Jetson work later
+  ood.py                Mahalanobis OOD guard (saves ood_stats.pt + ood_stats.npz)
+  export_onnx.py        Dual-output ONNX export (logits + features) for Jetson TensorRT
   configs/              YAML configs
   artifacts/label_map.json
 runpod/
   bootstrap.sh          Pull shards from R2, verify, unpack
   setup_venv.sh         Create CUDA-safe training venv
-  train.sh              Stage wrapper (smoke/train/calibrate/ood/eval/upload)
+  train.sh              Stage wrapper (smoke/train/calibrate/ood/eval/export/upload)
 ```
 
 ## RunPod first campaign
@@ -57,6 +58,7 @@ RUN_NAME=baseline-v1 ./runpod/train.sh train
 RUN_NAME=baseline-v1 ./runpod/train.sh calibrate
 RUN_NAME=baseline-v1 ./runpod/train.sh ood
 RUN_NAME=baseline-v1 ./runpod/train.sh eval
+RUN_NAME=baseline-v1 ./runpod/train.sh export
 RUN_NAME=baseline-v1 ./runpod/train.sh upload
 ```
 
@@ -90,13 +92,29 @@ If you still have unpacked images under `vision/images/raw/`, you can point `--d
 
 ## BioCLIP upgrade track
 
-After the timm baseline loop works:
+BioCLIP uses CLIP-style image normalization (`normalization: openai_clip`) and L2-normalized image embeddings. Start with a direct 47-class fine-tune from base BioCLIP weights before spending time on two-stage pretraining:
+
+```bash
+INCLUDE_BIOCLIP=1 ./runpod/setup_venv.sh
+RUN_NAME=bioclip-direct-v1 ./runpod/train.sh bioclip-finetune
+RUN_NAME=bioclip-direct-v1 ./runpod/train.sh calibrate
+RUN_NAME=bioclip-direct-v1 ./runpod/train.sh ood
+RUN_NAME=bioclip-direct-v1 ./runpod/train.sh eval
+RUN_NAME=bioclip-direct-v1 ./runpod/train.sh export
+RUN_NAME=bioclip-direct-v1 ./runpod/train.sh upload
+```
+
+Optional two-stage path (with the PlantNet pretraining pool):
 
 ```bash
 INCLUDE_PRETRAINING=1 ./runpod/bootstrap.sh
-INCLUDE_BIOCLIP=1 ./runpod/setup_venv.sh
-./runpod/train.sh bioclip-pretrain
-CHECKPOINT=/workspace/runs/<pretrain-run>/checkpoint-best.pt RUN_NAME=bioclip-v1 ./runpod/train.sh bioclip-finetune
+RUN_NAME=bioclip-pretrain-v1 ./runpod/train.sh bioclip-pretrain
+CHECKPOINT=/workspace/runs/bioclip-pretrain-v1/checkpoint-best.pt RUN_NAME=bioclip-v1 ./runpod/train.sh bioclip-finetune
+RUN_NAME=bioclip-v1 ./runpod/train.sh calibrate
+RUN_NAME=bioclip-v1 ./runpod/train.sh ood
+RUN_NAME=bioclip-v1 ./runpod/train.sh eval
+RUN_NAME=bioclip-v1 ./runpod/train.sh export
+RUN_NAME=bioclip-v1 ./runpod/train.sh upload
 ```
 
 ## Artifacts
@@ -105,8 +123,9 @@ Each run directory contains:
 
 - `checkpoint-best.pt`, `checkpoint-last.pt`
 - `calibration.json` (temperature + recommended confidence floor)
-- `ood.json`, `ood_stats.pt`
+- `ood.json`, `ood_stats.pt`, `ood_stats.npz` (NumPy archive for zero-PyTorch Jetson TensorRT OOD scoring)
 - `eval_report.json`, `eval_report.md`
+- `model.onnx`, `export_onnx.json` (dual-output `logits` + `features` bundle for Jetson TensorRT)
 - `label_map.json`
 
 Upload to R2 with `tools/upload_checkpoints_to_r2.py` or `./runpod/train.sh upload`.

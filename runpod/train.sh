@@ -26,6 +26,7 @@ Stages:
   calibrate  Fit temperature scaling on the calibration split
   ood        Fit embedding-distance OOD guard after calibration
   eval       Evaluate best checkpoint on val/test splits
+  export     Export dual-output ONNX (logits + features) for Jetson TensorRT
   upload     Upload run artifacts from OUTPUT_DIR/run to R2
 
 Environment variables:
@@ -72,7 +73,7 @@ setup_python_env() {
     local include_bioclip="${INCLUDE_BIOCLIP:-0}"
     case "$STAGE" in
       bioclip-pretrain|bioclip-finetune) include_bioclip=1 ;;
-      ood)
+      calibrate|ood|eval|export)
         if [[ -f "${RUN_DIR}/config.resolved.json" ]] && grep -q '"type": "bioclip"' "${RUN_DIR}/config.resolved.json"; then
           include_bioclip=1
         fi
@@ -98,7 +99,7 @@ resolve_config() {
 }
 
 case "$STAGE" in
-  smoke|train|calibrate|ood|eval|upload|bioclip-pretrain|bioclip-finetune) ;;
+  smoke|train|calibrate|ood|eval|export|upload|bioclip-pretrain|bioclip-finetune) ;;
   *)
     echo "error: unknown stage: $STAGE" >&2
     usage
@@ -130,16 +131,18 @@ case "$STAGE" in
     ;;
   bioclip-finetune)
     PRETRAIN_CHECKPOINT="${PRETRAIN_CHECKPOINT:-${CHECKPOINT:-}}"
-    if [[ -z "$PRETRAIN_CHECKPOINT" ]]; then
-      echo "error: set PRETRAIN_CHECKPOINT to the bioclip-pretrain checkpoint-best.pt path" >&2
-      exit 2
+    bioclip_args=(
+      --config "$CONFIG"
+      --data-root "$DATA_ROOT"
+      --output-dir "$RUN_DIR"
+      --stage finetune
+    )
+    if [[ -n "$PRETRAIN_CHECKPOINT" ]]; then
+      bioclip_args+=(--checkpoint "$PRETRAIN_CHECKPOINT")
+    else
+      echo "No PRETRAIN_CHECKPOINT set; fine-tuning directly from base BioCLIP weights."
     fi
-    "$PYTHON" "${TRAINING_DIR}/train.py" \
-      --config "$CONFIG" \
-      --data-root "$DATA_ROOT" \
-      --output-dir "$RUN_DIR" \
-      --stage finetune \
-      --checkpoint "$PRETRAIN_CHECKPOINT"
+    "$PYTHON" "${TRAINING_DIR}/train.py" "${bioclip_args[@]}"
     ;;
   calibrate)
     "$PYTHON" "${TRAINING_DIR}/calibrate.py" \
@@ -170,6 +173,10 @@ case "$STAGE" in
       eval_args+=(--fail-on-release-gate)
     fi
     "$PYTHON" "${TRAINING_DIR}/evaluate.py" "${eval_args[@]}"
+    ;;
+  export)
+    "$PYTHON" "${TRAINING_DIR}/export_onnx.py" \
+      --run-dir "$RUN_DIR"
     ;;
   upload)
     "$PYTHON" "${ROOT}/tools/upload_checkpoints_to_r2.py" \

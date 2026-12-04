@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import random
 import sys
 import time
 from pathlib import Path
@@ -99,6 +100,8 @@ def train_one_stage(
     lr = float(train_cfg.get("learning_rate", 3e-4))
     weight_decay = float(train_cfg.get("weight_decay", 0.05))
     freeze_epochs = int(train_cfg.get("freeze_backbone_epochs", 1))
+    use_amp = bool(train_cfg.get("amp", True)) and device.type == "cuda"
+    max_grad_norm = float(train_cfg.get("max_grad_norm", 1.0))
     num_classes = int(label_map["num_classes"])
 
     if freeze_epochs > 0 and hasattr(model, "freeze_backbone"):
@@ -106,11 +109,12 @@ def train_one_stage(
     model.to(device)
 
     class_weights = None
-    if train_cfg.get("weighted_loss", True):
+    if train_cfg.get("weighted_loss", False):
         records = train_loader.dataset.records  # type: ignore[attr-defined]
         class_weights = compute_class_weights(records, num_classes).to(device)
 
     criterion = nn.CrossEntropyLoss(weight=class_weights)
+    scaler = torch.amp.GradScaler("cuda", enabled=use_amp)
 
     def make_optimizer() -> torch.optim.Optimizer:
         return AdamW(filter(lambda p: p.requires_grad, model.parameters()), lr=lr, weight_decay=weight_decay)
@@ -139,10 +143,15 @@ def train_one_stage(
             images = images.to(device, non_blocking=True)
             labels = labels.to(device, non_blocking=True)
             optimizer.zero_grad(set_to_none=True)
-            logits = model(images)
-            loss = criterion(logits, labels)
-            loss.backward()
-            optimizer.step()
+            with torch.amp.autocast("cuda", enabled=use_amp):
+                logits = model(images)
+                loss = criterion(logits, labels)
+            scaler.scale(loss).backward()
+            if max_grad_norm > 0:
+                scaler.unscale_(optimizer)
+                torch.nn.utils.clip_grad_norm_(model.parameters(), max_grad_norm)
+            scaler.step(optimizer)
+            scaler.update()
             batch_size = labels.size(0)
             running_loss += loss.item() * batch_size
             seen += batch_size
@@ -208,14 +217,21 @@ def main() -> None:
     image_size = int(data_cfg.get("image_size", 224))
     batch_size = int(data_cfg.get("batch_size", 32))
     num_workers = int(data_cfg.get("num_workers", 4))
+    normalization = str(data_cfg.get("normalization", "imagenet"))
+    crop_scale_raw = data_cfg.get("random_resized_crop_scale", (0.8, 1.0))
+    crop_scale = (float(crop_scale_raw[0]), float(crop_scale_raw[1]))
 
     model_type = config.get("model", {}).get("type", "timm")
 
     if args.stage == "pretrain":
         records, species_map = load_pretraining_records(args.data_root)
         num_classes = len(species_map)
-        val_records = records[: max(len(records) // 100, 1)]
-        train_records = records[len(val_records) :]
+        val_fraction = float(data_cfg.get("pretrain_val_fraction", 0.01))
+        shuffled = list(records)
+        random.Random(42).shuffle(shuffled)
+        val_count = max(int(len(shuffled) * val_fraction), 1)
+        val_records = shuffled[:val_count]
+        train_records = shuffled[val_count:]
         label_map = {
             "num_classes": num_classes,
             "source": "pretraining_only manifest",
@@ -237,6 +253,8 @@ def main() -> None:
             num_workers=num_workers,
             shuffle=True,
             weighted_sampler=bool(data_cfg.get("weighted_sampler", True)),
+            normalization=normalization,
+            random_resized_crop_scale=crop_scale,
         )
         val_loader = build_dataloader(
             val_records,
@@ -247,6 +265,7 @@ def main() -> None:
             num_workers=num_workers,
             shuffle=False,
             weighted_sampler=False,
+            normalization=normalization,
         )
         best = train_one_stage(
             model=model,
@@ -289,7 +308,8 @@ def main() -> None:
             filtered = {k: v for k, v in loaded.items() if k in current and current[k].shape == v.shape}
             current.update(filtered)
             model.load_state_dict(current)
-            model.replace_head(label_map["num_classes"])
+            drop_rate = float(config.get("model", {}).get("drop_rate", 0.1))
+            model.replace_head(label_map["num_classes"], drop_rate=drop_rate)
     else:
         model = build_classifier(config, label_map["num_classes"])
 
@@ -302,6 +322,8 @@ def main() -> None:
         num_workers=num_workers,
         shuffle=True,
         weighted_sampler=bool(data_cfg.get("weighted_sampler", True)),
+        normalization=normalization,
+        random_resized_crop_scale=crop_scale,
     )
     val_loader = build_dataloader(
         val_records,
@@ -312,6 +334,7 @@ def main() -> None:
         num_workers=num_workers,
         shuffle=False,
         weighted_sampler=False,
+        normalization=normalization,
     )
 
     best = train_one_stage(

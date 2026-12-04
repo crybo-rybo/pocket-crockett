@@ -128,6 +128,20 @@ mahalanobis_scores = score_mahalanobis
 def save_ood_stats(path: Path, stats: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     torch.save(stats, path)
+    # Also emit a NumPy archive so Jetson TensorRT runtime can score OOD without PyTorch.
+    try:
+        import numpy as np
+
+        npz_path = path.with_suffix(".npz")
+        np.savez(
+            npz_path,
+            class_means=stats["class_means"].detach().cpu().numpy(),
+            class_indices=stats["class_indices"].detach().cpu().numpy(),
+            class_counts=stats["class_counts"].detach().cpu().numpy(),
+            precision=stats["precision"].detach().cpu().numpy(),
+        )
+    except Exception:
+        pass
 
 
 def load_ood_stats(path: Path, *, map_location: str | torch.device = "cpu") -> dict[str, Any]:
@@ -188,8 +202,11 @@ def collect_features_logits_labels(
     for images, labels, _ids in dataloader:
         images = images.to(device, non_blocking=True)
         labels = labels.to(device, non_blocking=True)
-        features = model.features(images)  # type: ignore[attr-defined]
-        logits = model(images)
+        if hasattr(model, "forward_with_features"):
+            logits, features = model.forward_with_features(images)  # type: ignore[attr-defined]
+        else:
+            features = model.features(images)  # type: ignore[attr-defined]
+            logits = model(images)
         all_features.append(_as_feature_matrix(features).cpu())
         all_logits.append(logits.detach().cpu())
         all_labels.append(labels.detach().cpu())
@@ -282,6 +299,7 @@ def _build_loader(records: list[Any], data_root: Path, data_cfg: dict[str, Any])
         num_workers=int(data_cfg.get("num_workers", 4)),
         shuffle=False,
         weighted_sampler=False,
+        normalization=str(data_cfg.get("normalization", "imagenet")),
     )
 
 

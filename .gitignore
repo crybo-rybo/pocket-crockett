@@ -21,8 +21,10 @@ vision/upload_manifest*.sha256
 # Project-local virtualenv. See README "Local setup" for the activate flow.
 .venv/
 
-# RAG MVP generated index (rebuild with rag-pkg/build-database.py).
+# RAG MVP generated index and local model cache (rebuild with rag-pkg/build-database.py).
 rag-pkg/index/
+rag-pkg/models/
+rag-pkg/.venv/
 
 
 # Agent files

@@ -8,6 +8,7 @@ data:
   image_size: 224
   batch_size: 16
   num_workers: 2
+  normalization: imagenet
   weighted_sampler: true
   max_train_samples: 256
   max_val_samples: 64
@@ -17,8 +18,10 @@ training:
   learning_rate: 0.0003
   weight_decay: 0.05
   freeze_backbone_epochs: 1
-  weighted_loss: true
+  weighted_loss: false
+  amp: true
+  max_grad_norm: 1.0
 
 # Intended for RunPod after:
-#   SHARDS="train-000.tar val-000.tar" ./runpod/bootstrap.sh
+#   SHARDS="train-000.tar val-000.tar test-000.tar calibration-000.tar" ./runpod/bootstrap.sh
 #   ./runpod/train.sh smoke

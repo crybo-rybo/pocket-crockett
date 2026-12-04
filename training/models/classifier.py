@@ -43,6 +43,14 @@ class SpeciesClassifier(nn.Module):
             feats = feats.mean(dim=tuple(range(2, feats.ndim)))
         return feats
 
+    def forward_with_features(self, x: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+        feats = self.features(x)
+        if hasattr(self.backbone, "get_classifier"):
+            head = self.backbone.get_classifier()
+            if isinstance(head, nn.Module) and not isinstance(head, nn.Identity):
+                return head(feats), feats
+        return self.backbone(x), feats
+
     def freeze_backbone(self) -> None:
         for name, param in self.backbone.named_parameters():
             if not name.startswith("head") and not name.startswith("classifier") and "fc" not in name.split(".")[-1]:

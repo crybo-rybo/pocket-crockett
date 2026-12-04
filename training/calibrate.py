@@ -37,6 +37,7 @@ def main() -> None:
     image_size = int(data_cfg.get("image_size", 224))
     batch_size = int(data_cfg.get("batch_size", 32))
     num_workers = int(data_cfg.get("num_workers", 4))
+    normalization = str(data_cfg.get("normalization", "imagenet"))
 
     records = load_split_records("calibration", args.data_root, args.splits_dir, name_to_index)
     if not records:
@@ -51,6 +52,7 @@ def main() -> None:
         num_workers=num_workers,
         shuffle=False,
         weighted_sampler=False,
+        normalization=normalization,
     )
     logits, labels = collect_logits(model, loader, device)
     temperature = fit_temperature(logits, labels)
